@@ -1,14 +1,21 @@
 'use client'
 
-import { useRef, useEffect, useState, ReactNode } from "react";
-import { useSpring, animated, SpringConfig } from "@react-spring/web";
+import { useRef, ReactNode } from "react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useGSAP } from "@gsap/react";
+
+// Register ScrollTrigger plugin
+if (typeof window !== "undefined") {
+  gsap.registerPlugin(ScrollTrigger);
+}
 
 interface AnimatedContentProps {
   children: ReactNode;
   distance?: number;
   direction?: "vertical" | "horizontal";
   reverse?: boolean;
-  config?: SpringConfig;
+  config?: any; // Kept for prop backwards compatibility
   initialOpacity?: number;
   animateOpacity?: boolean;
   scale?: number;
@@ -21,62 +28,49 @@ const AnimatedContent: React.FC<AnimatedContentProps> = ({
   distance = 100,
   direction = "vertical",
   reverse = false,
-  config = { tension: 50, friction: 25 },
   initialOpacity = 0,
   animateOpacity = true,
   scale = 1,
   threshold = 0.1,
   delay = 0,
 }) => {
-  const [inView, setInView] = useState(false);
-  const ref = useRef<HTMLDivElement | null>(null);
+  const container = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
+  useGSAP(() => {
+    if (!container.current) return;
 
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          observer.unobserve(element);
-          setTimeout(() => {
-            setInView(true);
-          }, delay);
-        }
-      },
-      { threshold }
-    );
+    const translateValue = reverse ? -distance : distance;
+    const isVertical = direction === "vertical";
 
-    observer.observe(element);
-
-    return () => observer.disconnect();
-  }, [threshold, delay]);
-
-  const directions: Record<"vertical" | "horizontal", string> = {
-    vertical: "Y",
-    horizontal: "X",
-  };
-
-  const springProps = useSpring({
-    from: {
-      transform: `translate${directions[direction]}(${
-        reverse ? `-${distance}px` : `${distance}px`
-      }) scale(${scale})`,
+    // Prepare initial state (hidden)
+    gsap.set(container.current, {
       opacity: animateOpacity ? initialOpacity : 1,
-    },
-    to: inView
-      ? {
-          transform: `translate${directions[direction]}(0px) scale(1)`,
-          opacity: 1,
-        }
-      : undefined,
-    config,
-  });
+      x: isVertical ? 0 : translateValue,
+      y: isVertical ? translateValue : 0,
+      scale: scale
+    });
+
+    // Create the ScrollTrigger animation for buttery smooth reveals
+    gsap.to(container.current, {
+      opacity: 1,
+      x: 0,
+      y: 0,
+      scale: 1,
+      duration: 1.2,
+      delay: delay / 1000, // Convert ms to seconds
+      ease: "power3.out",
+      scrollTrigger: {
+        trigger: container.current,
+        start: `top ${100 - (threshold * 100)}%`, // e.g. "top 90%" if threshold is 0.1
+        toggleActions: "play reverse play reverse"
+      }
+    });
+  }, { scope: container });
 
   return (
-    <animated.div ref={ref} style={springProps}>
+    <div ref={container} style={{ willChange: "transform, opacity" }}>
       {children}
-    </animated.div>
+    </div>
   );
 };
 

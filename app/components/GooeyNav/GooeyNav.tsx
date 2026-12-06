@@ -1,67 +1,69 @@
 "use client";
 
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useCallback, useId } from "react";
 import "./GooeyNav.css";
 
-interface NavItem {
+export interface GooeyNavItem {
   label: string;
   href?: string;
   onClick?: () => void;
 }
 
-interface GooeyNavProps {
-  items: NavItem[];
-  animationTime?: number;
-  particleCount?: number;
-  particleDistances?: [number, number];
-  particleR?: number;
-  timeVariance?: number;
-  colors?: number[];
+export interface GooeyNavProps {
+  items: GooeyNavItem[];
   initialActiveIndex?: number;
+  theme?: "dark" | "light";
+  size?: "sm" | "md" | "lg";
+  frame?: boolean;
+  particleCount?: number;
+  spread?: number;
+  animationTime?: number;
+  timeVariance?: number;
+  gooeyness?: number;
+  wobble?: number;
+  hoverEffect?: boolean;
+  onChange?: (index: number, item: GooeyNavItem) => void;
 }
 
 interface Particle {
   id: number;
-  x: number;
-  y: number;
+  originX: number;
+  originY: number;
+  dx: number;
+  dy: number;
   r: number;
-  alpha: number;
-  color: number;
-  speed: [number, number];
-  life: number;
-  maxLife: number;
+  progress: number;
+  duration: number;
 }
 
-const GooeyNav: React.FC<GooeyNavProps> = ({
+export default function GooeyNav({
   items,
-  animationTime = 600,
-  particleCount = 15,
-  particleDistances = [90, 10],
-  particleR = 100,
-  timeVariance = 300,
-  colors = [1, 2, 3, 1, 2, 3, 1, 4],
   initialActiveIndex = 0,
-}) => {
-  const containerRef = useRef<HTMLDivElement>(null);
+  theme = "dark",
+  size = "md",
+  frame = true,
+  particleCount = 15,
+  spread = 56,
+  animationTime = 600,
+  timeVariance = 300,
+  gooeyness = 0.5,
+  wobble = 0.5,
+  hoverEffect = true,
+  onChange,
+}: GooeyNavProps) {
+  const filterId = useId().replace(/:/g, "");
   const navRef = useRef<HTMLUListElement>(null);
-  const filterRef = useRef<HTMLElement | null>(null);
   const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
   const indicatorRef = useRef<HTMLDivElement>(null);
+  const animIdRef = useRef<number | null>(null);
 
   const [activeIndex, setActiveIndex] = useState(initialActiveIndex);
   const [particles, setParticles] = useState<Particle[]>([]);
-  const animIdRef = useRef<number | null>(null);
-  const noiseRef = useRef<number>(0);
+  const [isWobbling, setIsWobbling] = useState(false);
 
-  const getColorVar = useCallback((num: number): string => {
-    const colorMap: { [key: number]: string } = {
-      1: "#4f46e5", // indigo-600
-      2: "#6366f1", // indigo-500
-      3: "#818cf8", // indigo-400
-      4: "#4338ca", // indigo-700
-    };
-    return colorMap[num] || "#4f46e5";
-  }, []);
+  useEffect(() => {
+    setActiveIndex(initialActiveIndex);
+  }, [initialActiveIndex]);
 
   const updateIndicator = useCallback((index: number) => {
     if (!navRef.current || !indicatorRef.current) return;
@@ -71,21 +73,15 @@ const GooeyNav: React.FC<GooeyNavProps> = ({
     const navRect = navRef.current.getBoundingClientRect();
     const liRect = li.getBoundingClientRect();
 
-    const left = liRect.left - navRect.left;
-    const width = liRect.width;
-
-    indicatorRef.current.style.left = `${left}px`;
-    indicatorRef.current.style.width = `${width}px`;
+    indicatorRef.current.style.left = `${liRect.left - navRect.left}px`;
+    indicatorRef.current.style.width = `${liRect.width}px`;
     indicatorRef.current.style.opacity = "1";
   }, []);
 
   useEffect(() => {
-    // Small delay to let DOM render
-    const timer = setTimeout(() => {
-      updateIndicator(activeIndex);
-    }, 50);
+    const timer = setTimeout(() => updateIndicator(activeIndex), 40);
     return () => clearTimeout(timer);
-  }, [activeIndex, updateIndicator]);
+  }, [activeIndex, updateIndicator, size, frame]);
 
   useEffect(() => {
     const handleResize = () => updateIndicator(activeIndex);
@@ -93,111 +89,114 @@ const GooeyNav: React.FC<GooeyNavProps> = ({
     return () => window.removeEventListener("resize", handleResize);
   }, [activeIndex, updateIndicator]);
 
-  const spawnParticles = useCallback(
-    (fromIndex: number, toIndex: number) => {
-      if (!navRef.current || !itemRefs.current[fromIndex]) return;
+  useEffect(() => {
+    return () => {
+      if (animIdRef.current !== null) {
+        cancelAnimationFrame(animIdRef.current);
+      }
+    };
+  }, []);
 
-      const fromLi = itemRefs.current[fromIndex];
-      const toLi = itemRefs.current[toIndex];
-      if (!fromLi || !toLi) return;
+  const spawnParticles = useCallback(
+    (targetIndex: number) => {
+      if (!navRef.current || particleCount <= 0) return;
+      const toLi = itemRefs.current[targetIndex];
+      if (!toLi) return;
 
       const navRect = navRef.current.getBoundingClientRect();
-      const fromRect = fromLi.getBoundingClientRect();
       const toRect = toLi.getBoundingClientRect();
 
-      const startX = fromRect.left - navRect.left + fromRect.width / 2;
-      const endX = toRect.left - navRect.left + toRect.width / 2;
-      const midY = fromRect.height / 2;
+      // Burst radially around the target pill (just like the reference video)
+      const cx = toRect.left - navRect.left + toRect.width / 2;
+      const cy = navRect.height / 2;
 
-      const newParticles: Particle[] = Array.from(
-        { length: particleCount },
-        (_, i) => {
-          const t = Math.random();
-          const x = startX + (endX - startX) * t;
-          const dist =
-            particleDistances[0] +
-            Math.random() * (particleDistances[1] - particleDistances[0]);
-          const angle = Math.random() * Math.PI * 2;
-          return {
-            id: Date.now() + i,
-            x: x + Math.cos(angle) * dist * 0.3,
-            y:
-              midY +
-              Math.sin(angle) * dist * 0.3 +
-              (Math.random() - 0.5) * 20,
-            r: particleR * (0.5 + Math.random() * 0.5),
-            alpha: 1,
-            color: colors[i % colors.length],
-            speed: [
-              (Math.random() - 0.5) * 2,
-              (Math.random() - 0.5) * 2,
-            ] as [number, number],
-            life: 0,
-            maxLife: animationTime + Math.random() * timeVariance,
-          };
-        }
-      );
+      const batch: Particle[] = Array.from({ length: particleCount }, (_, i) => {
+        const angle = (Math.PI * 2 * i) / particleCount + (Math.random() - 0.5) * 0.5;
+        const dist = spread * (0.35 + Math.random() * 0.65);
 
-      setParticles((prev) => [...prev, ...newParticles]);
+        return {
+          id: Date.now() + i,
+          originX: cx + (Math.random() - 0.5) * (toRect.width * 0.45),
+          originY: cy + (Math.random() - 0.5) * 10,
+          dx: Math.cos(angle) * dist,
+          dy: Math.sin(angle) * (dist * 0.72),
+          r: 3.5 + Math.random() * 4.5,
+          progress: 0,
+          duration: Math.max(250, animationTime + (Math.random() - 0.5) * timeVariance),
+        };
+      });
 
-      const animate = () => {
+      setParticles(batch);
+
+      let lastTime = performance.now();
+      const step = (now: number) => {
+        const dt = now - lastTime;
+        lastTime = now;
+
+        let anyAlive = false;
         setParticles((prev) => {
-          const updated = prev
+          const next = prev
             .map((p) => ({
               ...p,
-              x: p.x + p.speed[0],
-              y: p.y + p.speed[1],
-              life: p.life + 16,
-              alpha: Math.max(0, 1 - p.life / p.maxLife),
-              r: p.r * 0.98,
+              progress: p.progress + dt / p.duration,
             }))
-            .filter((p) => p.alpha > 0.01);
-          return updated;
+            .filter((p) => p.progress < 1);
+          anyAlive = next.length > 0;
+          return next;
         });
-        if (animIdRef.current !== null) {
-          animIdRef.current = requestAnimationFrame(animate);
+
+        if (anyAlive) {
+          animIdRef.current = requestAnimationFrame(step);
+        } else {
+          animIdRef.current = null;
         }
       };
 
       if (animIdRef.current !== null) {
         cancelAnimationFrame(animIdRef.current);
       }
-      animIdRef.current = requestAnimationFrame(animate);
+      animIdRef.current = requestAnimationFrame(step);
     },
-    [
-      particleCount,
-      particleDistances,
-      particleR,
-      colors,
-      animationTime,
-      timeVariance,
-    ]
+    [particleCount, spread, animationTime, timeVariance]
   );
 
   const handleClick = useCallback(
     (index: number) => {
-      if (index === activeIndex) return;
-      spawnParticles(activeIndex, index);
-      setActiveIndex(index);
-      items[index]?.onClick?.();
+      const item = items[index];
+      if (!item) return;
+
+      if (index !== activeIndex) {
+        setActiveIndex(index);
+        spawnParticles(index);
+        if (wobble > 0) {
+          setIsWobbling(false);
+          requestAnimationFrame(() => setIsWobbling(true));
+        }
+      }
+
+      item.onClick?.();
+      onChange?.(index, item);
     },
-    [activeIndex, items, spawnParticles]
+    [activeIndex, items, onChange, spawnParticles, wobble]
   );
 
+  const blurDeviation = Math.max(2, 3 + gooeyness * 7);
+  const easingCurve =
+    wobble > 0
+      ? `cubic-bezier(0.34, ${1 + Math.min(0.6, wobble * 0.55)}, 0.64, 1)`
+      : "cubic-bezier(0.22, 1, 0.36, 1)";
+  const transitionDuration = `${Math.max(220, animationTime * 0.7)}ms`;
+
   return (
-    <div ref={containerRef} className="gooey-nav-container">
-      <svg xmlns="http://www.w3.org/2000/svg">
+    <div className="gooey-nav-container" data-gooey-theme={theme}>
+      <svg className="gooey-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <defs>
-          <filter id="gooey-effect">
-            <feGaussianBlur
-              in="SourceGraphic"
-              stdDeviation="8"
-              result="blur"
-            />
+          <filter id={`gooey-fx-${filterId}`}>
+            <feGaussianBlur in="SourceGraphic" stdDeviation={blurDeviation} result="blur" />
             <feColorMatrix
               in="blur"
               mode="matrix"
-              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -10"
+              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"
               result="gooey"
             />
             <feComposite in="SourceGraphic" in2="gooey" operator="atop" />
@@ -205,41 +204,70 @@ const GooeyNav: React.FC<GooeyNavProps> = ({
         </defs>
       </svg>
 
-      <ul ref={navRef} className="gooey-nav-list">
-        {/* Sliding indicator */}
-        <div ref={indicatorRef} className="gooey-nav-indicator" />
-
-        {/* Particles canvas overlay */}
-        {particles.length > 0 && (
-          <svg
+      <ul
+        ref={navRef}
+        className={`gooey-nav-list size-${size}${frame ? " has-frame" : ""}`}
+      >
+        {/* Gooey Filter Layer (Unified Solid Pill + Radial Burst Droplets) */}
+        <div
+          className="gooey-nav-fx-layer"
+          style={
+            gooeyness > 0
+              ? { filter: `url(#gooey-fx-${filterId})` }
+              : undefined
+          }
+        >
+          <div
+            ref={indicatorRef}
+            onAnimationEnd={() => setIsWobbling(false)}
+            className={`gooey-nav-indicator${isWobbling ? " is-wobbling" : ""}`}
             style={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              pointerEvents: "none",
-              overflow: "visible",
-              zIndex: 1,
+              transition: `left ${transitionDuration} ${easingCurve}, width ${transitionDuration} ${easingCurve}, opacity 0.25s ease`,
             }}
-          >
-            {particles.map((p) => (
-              <circle
-                key={p.id}
-                cx={p.x}
-                cy={p.y}
-                r={p.r * 0.15}
-                fill={getColorVar(p.color)}
-                opacity={p.alpha * 0.6}
-              />
-            ))}
-          </svg>
-        )}
+          />
+
+          {particles.length > 0 && (
+            <svg
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                overflow: "visible",
+                pointerEvents: "none",
+              }}
+            >
+              {particles.map((p) => {
+                // Fast burst out, then shrink cleanly back to 0
+                const easeOut = 1 - Math.pow(1 - p.progress, 3);
+                const shrink = p.progress < 0.25 ? p.progress / 0.25 : 1 - (p.progress - 0.25) / 0.75;
+                const cx = p.originX + p.dx * easeOut;
+                const cy = p.originY + p.dy * easeOut;
+                const r = Math.max(0, p.r * shrink);
+
+                return (
+                  <circle
+                    key={p.id}
+                    cx={cx}
+                    cy={cy}
+                    r={r}
+                    fill="var(--text-primary)"
+                  />
+                );
+              })}
+            </svg>
+          )}
+        </div>
 
         {items.map((item, index) => (
           <li
-            key={index}
-            ref={(el) => { itemRefs.current[index] = el; }}
-            className={`gooey-nav-item${activeIndex === index ? " active" : ""}`}
+            key={item.label}
+            ref={(el) => {
+              itemRefs.current[index] = el;
+            }}
+            className={`gooey-nav-item${activeIndex === index ? " active" : ""}${
+              hoverEffect ? " has-hover" : ""
+            }`}
           >
             <button
               type="button"
@@ -253,6 +281,4 @@ const GooeyNav: React.FC<GooeyNavProps> = ({
       </ul>
     </div>
   );
-};
-
-export default GooeyNav;
+}
